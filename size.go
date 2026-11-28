@@ -2,7 +2,6 @@ package urlpattern
 
 import (
 	"regexp/syntax"
-	"unicode"
 	"unsafe"
 )
 
@@ -16,6 +15,8 @@ const (
 	stringSize      = int(unsafe.Sizeof(""))
 	// regexp builds one-pass programs only below this many instructions.
 	maxOnePassInsts = 1000
+	// A rune folds to at most 4 runes, each a range of its own.
+	foldedRunes = 8
 
 	// Far above any realistic pattern, below what Go's own limits let through.
 	defaultMaxSize = 16 << 20
@@ -129,12 +130,6 @@ func runeArraysSize(prog *syntax.Prog) int {
 // onePassTablesSize follows regexp's makeOnePass, where every instruction keeps
 // its own copy of the rune ranges it dispatches on, merged across alternations.
 func onePassTablesSize(prog *syntax.Prog) int {
-	const (
-		unvisited = iota
-		visiting
-		visited
-	)
-
 	// Merging overlapping ranges fails, so no table holds more than all the consumed ranges.
 	runes := make([]int, len(prog.Inst))
 
@@ -144,18 +139,16 @@ func onePassTablesSize(prog *syntax.Prog) int {
 		total += runes[pc]
 	}
 
-	state := make([]uint8, len(prog.Inst))
+	// An instruction reached again while visited contributes the 0 it starts with, as in makeOnePass.
+	seen := make([]bool, len(prog.Inst))
 
 	var visit func(pc uint32) int
 	visit = func(pc uint32) int {
-		switch state[pc] {
-		case visiting:
-			return 0
-		case visited:
+		if seen[pc] {
 			return runes[pc]
 		}
 
-		state[pc] = visiting
+		seen[pc] = true
 
 		switch inst := &prog.Inst[pc]; inst.Op {
 		case syntax.InstAlt, syntax.InstAltMatch:
@@ -164,8 +157,6 @@ func onePassTablesSize(prog *syntax.Prog) int {
 			runes[pc] = visit(inst.Out)
 		default:
 		}
-
-		state[pc] = visited
 
 		return runes[pc]
 	}
@@ -182,18 +173,15 @@ func onePassTablesSize(prog *syntax.Prog) int {
 // consumedRunes returns the length of the range list an instruction consuming input dispatches on.
 func consumedRunes(inst *syntax.Inst) int {
 	switch inst.Op {
-	case syntax.InstRune:
-		if len(inst.Rune) == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
-			return foldRunes(inst.Rune[0])
+	case syntax.InstRune, syntax.InstRune1:
+		switch {
+		case len(inst.Rune) != 1:
+			return len(inst.Rune)
+		case syntax.Flags(inst.Arg)&syntax.FoldCase != 0:
+			return foldedRunes
+		default:
+			return 2
 		}
-
-		return len(inst.Rune)
-	case syntax.InstRune1:
-		if syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
-			return foldRunes(inst.Rune[0])
-		}
-
-		return 2
 	case syntax.InstRuneAny:
 		return 2
 	case syntax.InstRuneAnyNotNL:
@@ -201,14 +189,4 @@ func consumedRunes(inst *syntax.Inst) int {
 	default:
 		return 0
 	}
-}
-
-// foldRunes returns the length of the range list matching r and its case folds.
-func foldRunes(r rune) int {
-	n := 2
-	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-		n += 2
-	}
-
-	return n
 }
