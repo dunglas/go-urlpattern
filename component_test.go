@@ -9,7 +9,7 @@ func TestFullWildcardShortcut(t *testing.T) {
 	t.Parallel()
 
 	for _, o := range []options{{}, {ignoreCase: true}} {
-		c, err := compileComponent("*", func(s string) (string, error) { return s, nil }, o, maxSizeUnlimited)
+		c, err := compileComponent("*", func(s string) (string, error) { return s, nil }, o, defaultMaxSize)
 		if err != nil {
 			t.Fatal(err)
 		}

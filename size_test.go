@@ -41,13 +41,13 @@ func TestMaxSize(t *testing.T) {
 			t.Errorf("%.40q: Size() = %d, over MaxSize", pattern, size)
 		}
 
-		unlimited, err := urlpattern.New(pattern, testBaseURL, nil)
+		byDefault, err := urlpattern.New(pattern, testBaseURL, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if unlimited.Size() != size || unlimited.NumInst() != p.NumInst() {
-			t.Errorf("%.40q: measured lazily, Size() = %d and NumInst() = %d; want %d and %d", pattern, unlimited.Size(), unlimited.NumInst(), size, p.NumInst())
+		if byDefault.Size() != size || byDefault.NumInst() != p.NumInst() {
+			t.Errorf("%.40q: with the default limit, Size() = %d and NumInst() = %d; want %d and %d", pattern, byDefault.Size(), byDefault.NumInst(), size, p.NumInst())
 		}
 
 		if _, err := urlpattern.New(pattern, testBaseURL, &urlpattern.Options{MaxSize: size}); err != nil {
@@ -86,6 +86,21 @@ func TestMaxSizeRejectsOnePassTables(t *testing.T) {
 	}
 }
 
+func TestDefaultMaxSize(t *testing.T) {
+	t.Parallel()
+
+	// A 1 KB pattern retaining about 37 MB of one-pass tables.
+	pattern := "/(" + strings.Repeat("^", 890) + "(?:" + strings.Repeat(`\p{Lu}x|\p{Ll}x|\p{Mn}x|\p{Nd}x|\p{Po}x|\p{So}x|`, 5) + `\p{Cn}x))`
+	if _, err := urlpattern.New(pattern, testBaseURL, nil); !isErrLarge(err) {
+		t.Errorf("got %v, want ErrLarge", err)
+	}
+
+	init := &urlpattern.URLPatternInit{Pathname: &pattern}
+	if _, err := init.New(nil); !isErrLarge(err) {
+		t.Errorf("URLPatternInit: got %v, want ErrLarge", err)
+	}
+}
+
 func TestMaxSizeBoundsMeasurement(t *testing.T) {
 	// Simplifying would expand the repeat to 3 million instructions.
 	pattern := "/((?:" + strings.Repeat("a", 3000) + "){1000})"
@@ -93,14 +108,14 @@ func TestMaxSizeBoundsMeasurement(t *testing.T) {
 	var before, after runtime.MemStats
 
 	runtime.ReadMemStats(&before)
-	_, err := urlpattern.New(pattern, testBaseURL, &urlpattern.Options{MaxSize: testMaxSize})
+	_, err := urlpattern.New(pattern, testBaseURL, nil)
 	runtime.ReadMemStats(&after)
 
 	if !isErrLarge(err) {
 		t.Fatalf("got %v, want ErrLarge", err)
 	}
 
-	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > testMaxSize {
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
 		t.Errorf("rejecting allocated %d bytes", allocated)
 	}
 }
@@ -136,7 +151,7 @@ func TestSizeMatchesRetainedHeap(t *testing.T) {
 		"/books/:id",
 		`/books/([\pL\pN]+)`,
 		"/" + strings.Repeat("*", 1000) + "z",
-		"/(" + strings.Repeat("^", 800) + alternation + ")",
+		"/(" + strings.Repeat("^", 300) + alternation + ")",
 	} {
 		p, err := urlpattern.New(pattern, testBaseURL, nil)
 		if err != nil {

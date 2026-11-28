@@ -80,7 +80,7 @@ func (u *URLPattern) Size() int {
 func (u *URLPattern) NumInst() int {
 	var n int
 	for _, c := range u.components() {
-		n += c.regexpStats().numInst
+		n += c.stats.numInst
 	}
 
 	return n
@@ -139,24 +139,12 @@ type component struct {
 	hasRegexpGroups   bool
 	// The full wildcard's "(.*)" only misses newlines, which the URL parser removes.
 	matchesAll bool
-	// stats is set when measured; a shared regexp counts as free.
-	stats    regexpStats
-	measured bool
-}
-
-func (c *component) regexpStats() regexpStats {
-	if c.measured {
-		return c.stats
-	}
-
-	// The regexp compiled, so it parses.
-	stats, _ := measureRegexp(c.regularExpression.String(), maxSizeUnlimited)
-
-	return stats
+	// A shared regexp counts as free.
+	stats regexpStats
 }
 
 func (c *component) size() int {
-	return componentSize(c.patternString, c.groupNameList) + c.regexpStats().size
+	return componentSize(c.patternString, c.groupNameList) + c.stats.size
 }
 
 func (c *component) matchString(s string) bool {
@@ -257,20 +245,14 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 	urlPattern := &URLPattern{}
 
-	maxSize := opt.maxSize()
-	if maxSize < maxSizeUnlimited {
-		maxSize -= int(unsafe.Sizeof(*urlPattern))
-	}
-
+	maxSize := opt.maxSize() - int(unsafe.Sizeof(*urlPattern))
 	compile := func(input string, cb encodingCallback, o options) (*component, error) {
 		c, err := compileComponent(input, cb, o, maxSize)
 		if err != nil {
 			return nil, err
 		}
 
-		if maxSize < maxSizeUnlimited {
-			maxSize -= c.size()
-		}
+		maxSize -= c.size()
 
 		return c, nil
 	}
@@ -498,14 +480,14 @@ func createComponentMatchResult(component component, input string, execResult []
 type Options struct {
 	IgnoreCase bool
 
-	// MaxSize, when positive, rejects with a [regexp/syntax.ErrLarge] error,
-	// before compiling it, a pattern whose [URLPattern.Size] would exceed MaxSize.
+	// MaxSize rejects with a [regexp/syntax.ErrLarge] error, before compiling it,
+	// a pattern whose [URLPattern.Size] would exceed MaxSize, 16 MiB if not positive.
 	MaxSize int
 }
 
 func (o *Options) maxSize() int {
 	if o == nil || o.MaxSize <= 0 {
-		return maxSizeUnlimited
+		return defaultMaxSize
 	}
 
 	return o.MaxSize

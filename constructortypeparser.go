@@ -477,7 +477,6 @@ func compileComponent(input string, encodencodingCallback encodingCallback, opti
 	}
 
 	c := &component{patternString: patternString, groupNameList: nameList}
-	limited := maxSize < maxSizeUnlimited
 
 	// Most components of a typical pattern are the full wildcard or empty:
 	// username, password, search and hash default to the full wildcard and the
@@ -485,19 +484,14 @@ func compileComponent(input string, encodencodingCallback encodingCallback, opti
 	// set of constant strings, so reuse a shared precompiled *regexp.Regexp
 	// (safe for concurrent use) instead of paying regexp.Compile per component.
 	var shared bool
-	if c.regularExpression, shared = sharedComponentRegexps[regularExpressionString]; shared {
-		c.measured = true
-	} else if limited {
-		// Measuring costs about half a compilation, so it is done only to enforce a limit.
+	if c.regularExpression, shared = sharedComponentRegexps[regularExpressionString]; !shared {
 		if c.stats, err = measureRegexp(regularExpressionString, maxSize); err != nil {
 			return nil, err
 		}
-
-		c.measured = true
 	}
 
 	// Checked before compiling: the allocation itself is what the limit bounds.
-	if limited && c.size() > maxSize {
+	if c.size() > maxSize {
 		return nil, &syntax.Error{Code: syntax.ErrLarge, Expr: regularExpressionString}
 	}
 

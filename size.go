@@ -1,7 +1,6 @@
 package urlpattern
 
 import (
-	"math"
 	"regexp/syntax"
 	"unicode"
 	"unsafe"
@@ -18,7 +17,8 @@ const (
 	// regexp builds one-pass programs only below this many instructions.
 	maxOnePassInsts = 1000
 
-	maxSizeUnlimited = math.MaxInt
+	// Far above any realistic pattern, below what Go's own limits let through.
+	defaultMaxSize = 16 << 20
 )
 
 // componentSize estimates the bytes a component retains besides its regexp.
