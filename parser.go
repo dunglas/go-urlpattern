@@ -194,7 +194,7 @@ type patternParser struct {
 	seenNames             map[string]struct{}
 	pendingFixedValue     string
 	index                 int
-	nextNumericName       float64
+	nextNumericName       int
 }
 
 // https://urlpattern.spec.whatwg.org/#try-to-consume-a-token
@@ -204,14 +204,15 @@ func (p *patternParser) tryConsumeToken(tokenType tokenType) (*token, error) {
 		return nil, ErrBadParserIndex
 	}
 
-	nextToken := p.tokenList[p.index]
+	// Pointing into the list, which callers only read, saves copying the token to the heap.
+	nextToken := &p.tokenList[p.index]
 	if nextToken.tType != tokenType {
 		return nil, nil
 	}
 
 	p.index++
 
-	return &nextToken, nil
+	return nextToken, nil
 }
 
 // https://urlpattern.spec.whatwg.org/#try-to-consume-a-regexp-or-wildcard-token
@@ -331,7 +332,7 @@ func (p *patternParser) addPart(prefix string, nameToken *token, regexpOrWildcar
 	if nameToken != nil {
 		name = nameToken.value
 	} else if regexpOrWildcardToken != nil {
-		name = strconv.FormatFloat(p.nextNumericName, 'f', -1, 64)
+		name = strconv.Itoa(p.nextNumericName)
 		p.nextNumericName++
 	}
 

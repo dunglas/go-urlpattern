@@ -353,9 +353,10 @@ func (u *URLPattern) Exec(input, baseURLString string) *URLPatternResult {
 		ur.Port(), ur.Pathname(), ur.Query(), ur.Fragment(),
 	)
 	if r != nil {
-		r.Inputs = []string{input}
-		if baseURLString != "" {
-			r.Inputs = append(r.Inputs, baseURLString)
+		if baseURLString == "" {
+			r.Inputs = []string{input}
+		} else {
+			r.Inputs = []string{input, baseURLString}
 		}
 	}
 
