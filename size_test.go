@@ -102,21 +102,40 @@ func TestDefaultMaxSize(t *testing.T) {
 }
 
 func TestMaxSizeBoundsMeasurement(t *testing.T) {
-	// Simplifying would expand the repeat to 3 million instructions.
-	pattern := "/((?:" + strings.Repeat("a", 3000) + "){1000})"
+	// Simplifying would expand the repeats to hundreds of thousands of instructions.
+	for _, pattern := range []string{
+		"/((?:" + strings.Repeat("a", 3000) + "){1000})",
+		"/((?:" + strings.Repeat("x{0}", 300) + "){1000})",
+	} {
+		var before, after runtime.MemStats
 
-	var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := urlpattern.New(pattern, testBaseURL, &urlpattern.Options{MaxSize: testMaxSize})
+		runtime.ReadMemStats(&after)
 
-	runtime.ReadMemStats(&before)
-	_, err := urlpattern.New(pattern, testBaseURL, nil)
-	runtime.ReadMemStats(&after)
+		if !isErrLarge(err) {
+			t.Fatalf("%.30q: got %v, want ErrLarge", pattern, err)
+		}
 
-	if !isErrLarge(err) {
-		t.Fatalf("got %v, want ErrLarge", err)
+		if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
+			t.Errorf("%.30q: rejecting allocated %d bytes", pattern, allocated)
+		}
 	}
+}
 
-	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
-		t.Errorf("rejecting allocated %d bytes", allocated)
+func TestSizeDoesNotOverflow(t *testing.T) {
+	t.Parallel()
+
+	// Each optional assertion reaches the same table through both branches.
+	for _, n := range []int{30, 70} {
+		p, err := urlpattern.New("/((?:"+strings.Repeat(`(?:\b)?`, n)+")a)", testBaseURL, nil)
+		if err != nil {
+			t.Fatalf("%d assertions: %v", n, err)
+		}
+
+		if size := p.Size(); size <= 0 || size > testMaxSize {
+			t.Errorf("%d assertions: Size() = %d", n, size)
+		}
 	}
 }
 

@@ -57,10 +57,7 @@ func measureRegexp(expr string, maxSize int) (regexpStats, error) {
 		return regexpStats{}, err
 	}
 
-	size := regexpOverhead + len(expr) + len(prog.Inst)*instSize + namesSize(re.CapNames())
-	for i := range prog.Inst {
-		size += len(prog.Inst[i].Rune) * runeSize
-	}
+	size := regexpOverhead + len(expr) + cap(prog.Inst)*instSize + namesSize(re.CapNames()) + runeArraysSize(prog)
 
 	// Generated regexps are anchored, so regexp tries to make them one-pass, and
 	// failing that, may have allocated the tables up to the failure.
@@ -92,12 +89,41 @@ func progSize(re *syntax.Regexp) int {
 			return max(re.Min, 1)*sub + 1
 		}
 
-		return re.Max*sub + re.Max - re.Min
+		// x{0} still compiles to a no-op.
+		return max(1, re.Max*sub+re.Max-re.Min)
 	case syntax.OpConcat:
 		return sub
 	default:
 		return 1
 	}
+}
+
+// runeArraysSize counts the arrays behind instruction runes, with their spare
+// capacity. The instructions of a literal share one array; other sharing is
+// counted more than once, which errs high.
+func runeArraysSize(prog *syntax.Prog) int {
+	var (
+		size, lastCap int
+		lastEnd       *rune
+	)
+
+	for i := range prog.Inst {
+		r := prog.Inst[i].Rune
+		if cap(r) == 0 {
+			continue
+		}
+
+		if end := &r[:cap(r)][cap(r)-1]; end != lastEnd {
+			lastEnd, lastCap = end, 0
+		}
+
+		if cap(r) > lastCap {
+			size += (cap(r) - lastCap) * runeSize
+			lastCap = cap(r)
+		}
+	}
+
+	return size
 }
 
 // onePassTablesSize follows regexp's makeOnePass, where every instruction keeps
@@ -109,8 +135,16 @@ func onePassTablesSize(prog *syntax.Prog) int {
 		visited
 	)
 
-	state := make([]uint8, len(prog.Inst))
+	// Merging overlapping ranges fails, so no table holds more than all the consumed ranges.
 	runes := make([]int, len(prog.Inst))
+
+	var total int
+	for pc := range prog.Inst {
+		runes[pc] = consumedRunes(&prog.Inst[pc])
+		total += runes[pc]
+	}
+
+	state := make([]uint8, len(prog.Inst))
 
 	var visit func(pc uint32) int
 	visit = func(pc uint32) int {
@@ -123,33 +157,17 @@ func onePassTablesSize(prog *syntax.Prog) int {
 
 		state[pc] = visiting
 
-		var n int
-
 		switch inst := &prog.Inst[pc]; inst.Op {
 		case syntax.InstAlt, syntax.InstAltMatch:
-			n = visit(inst.Out) + visit(inst.Arg)
+			runes[pc] = min(visit(inst.Out)+visit(inst.Arg), total)
 		case syntax.InstCapture, syntax.InstNop, syntax.InstEmptyWidth:
-			n = visit(inst.Out)
-		case syntax.InstRune:
-			n = len(inst.Rune)
-			if n == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
-				n = foldRunes(inst.Rune[0])
-			}
-		case syntax.InstRune1:
-			n = 2
-			if syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
-				n = foldRunes(inst.Rune[0])
-			}
-		case syntax.InstRuneAny:
-			n = 2
-		case syntax.InstRuneAnyNotNL:
-			n = 4
-		case syntax.InstMatch, syntax.InstFail:
+			runes[pc] = visit(inst.Out)
+		default:
 		}
 
-		state[pc], runes[pc] = visited, n
+		state[pc] = visited
 
-		return n
+		return runes[pc]
 	}
 
 	var size int
@@ -159,6 +177,30 @@ func onePassTablesSize(prog *syntax.Prog) int {
 	}
 
 	return size
+}
+
+// consumedRunes returns the length of the range list an instruction consuming input dispatches on.
+func consumedRunes(inst *syntax.Inst) int {
+	switch inst.Op {
+	case syntax.InstRune:
+		if len(inst.Rune) == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
+			return foldRunes(inst.Rune[0])
+		}
+
+		return len(inst.Rune)
+	case syntax.InstRune1:
+		if syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
+			return foldRunes(inst.Rune[0])
+		}
+
+		return 2
+	case syntax.InstRuneAny:
+		return 2
+	case syntax.InstRuneAnyNotNL:
+		return 4
+	default:
+		return 0
+	}
 }
 
 // foldRunes returns the length of the range list matching r and its case folds.

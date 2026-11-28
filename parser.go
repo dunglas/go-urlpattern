@@ -330,7 +330,8 @@ func (p *patternParser) addPart(prefix string, nameToken *token, regexpOrWildcar
 
 	name := ""
 	if nameToken != nil {
-		name = nameToken.value
+		// The token slices the input, which the compiled pattern must not keep alive.
+		name = strings.Clone(nameToken.value)
 	} else if regexpOrWildcardToken != nil {
 		name = strconv.Itoa(p.nextNumericName)
 		p.nextNumericName++

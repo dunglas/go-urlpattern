@@ -74,9 +74,10 @@ func (u *URLPattern) Size() int {
 	return size
 }
 
-// NumInst returns the number of instructions in u's compiled regexps. Test and
-// TestInit take at most time proportional to NumInst times the input length;
-// long literals count one instruction per byte but match much faster.
+// NumInst returns the number of instructions in u's compiled regexps, leaving
+// out the few of regexps shared across patterns. Test and TestInit take at most
+// time proportional to NumInst times the input length; long literals count one
+// instruction per byte but match much faster.
 func (u *URLPattern) NumInst() int {
 	var n int
 	for _, c := range u.components() {
