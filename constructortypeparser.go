@@ -375,6 +375,14 @@ func (p *constructorTypeParser) isProtocolSuffix() bool {
 // https://urlpattern.spec.whatwg.org/#compute-protocol-matches-a-special-scheme-flag
 func (p *constructorTypeParser) computeProtocolMatchesSpecialSchemeFlag() error {
 	protocol := p.makeComponentString()
+
+	// A literal special scheme matches itself; compiling it would only confirm that.
+	if _, ok := specialSchemeSet[protocol]; ok {
+		p.protocolMatchesASpecialScheme = true
+
+		return nil
+	}
+
 	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, options{})
 	if err != nil {
 		return err
@@ -424,15 +432,25 @@ func (p *constructorTypeParser) isIPV6Close() bool {
 
 // Precompiled regular expressions for the component patterns that recur across
 // nearly every URLPattern: the full wildcard (the default for username,
-// password, search and hash) and the empty component (a common port). Compiled
-// once at init; a *regexp.Regexp is safe for concurrent use, so the same
-// instance is shared by every component whose generated expression matches.
-var sharedComponentRegexps = map[string]*regexp.Regexp{ //nolint:gochecknoglobals
-	fullWildcardRegexp:          regexp.MustCompile(fullWildcardRegexp),
-	"(?i)" + fullWildcardRegexp: regexp.MustCompile("(?i)" + fullWildcardRegexp),
-	`\A(?:)\z`:                  regexp.MustCompile(`\A(?:)\z`),
-	`(?i)\A(?:)\z`:              regexp.MustCompile(`(?i)\A(?:)\z`),
-}
+// password, search and hash), the empty component (a common port) and the
+// special schemes. Compiled once at init; a *regexp.Regexp is safe for
+// concurrent use, so the same instance is shared by every component whose
+// generated expression matches.
+var sharedComponentRegexps = func() map[string]*regexp.Regexp { //nolint:gochecknoglobals
+	exprs := []string{fullWildcardRegexp, "(?i)" + fullWildcardRegexp, `\A(?:)\z`, `(?i)\A(?:)\z`}
+
+	m := make(map[string]*regexp.Regexp, len(exprs)+len(specialSchemeSet))
+	for _, expr := range exprs {
+		m[expr] = regexp.MustCompile(expr)
+	}
+
+	for scheme := range specialSchemeSet {
+		expr := `\A(?:` + scheme + `)\z`
+		m[expr] = regexp.MustCompile(expr)
+	}
+
+	return m
+}()
 
 const fullWildcardRegexp = `\A(?:(.*))\z`
 
