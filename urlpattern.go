@@ -62,6 +62,11 @@ type URLPattern struct {
 	hash     *component
 }
 
+// components lists the components in the order matching checks them, the most selective first.
+func (u *URLPattern) components() [8]*component {
+	return [...]*component{u.pathname, u.hostname, u.protocol, u.port, u.search, u.hash, u.username, u.password}
+}
+
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-protocol
 func (u *URLPattern) Protocol() string {
 	return u.protocol.patternString
@@ -127,7 +132,7 @@ func (c *component) findStringSubmatch(s string) []string {
 // https://urlpattern.spec.whatwg.org/#protocol-component-matches-a-special-scheme
 func (c *component) protocolComponentMatchesSpecialScheme() bool {
 	for scheme := range specialSchemeSet {
-		if c.regularExpression.MatchString(scheme) {
+		if c.matchString(scheme) {
 			return true
 		}
 	}
@@ -386,14 +391,14 @@ func (u *URLPattern) TestInit(input *URLPatternInit) bool {
 
 // test is match without the groups: the regexps track no captures and stop at the first mismatch.
 func (u *URLPattern) test(protocol, username, password, hostname, port, pathname, search, hash string) bool {
-	return u.pathname.matchString(pathname) &&
-		u.hostname.matchString(hostname) &&
-		u.protocol.matchString(protocol) &&
-		u.port.matchString(port) &&
-		u.search.matchString(search) &&
-		u.hash.matchString(hash) &&
-		u.username.matchString(username) &&
-		u.password.matchString(password)
+	inputs := [...]string{pathname, hostname, protocol, port, search, hash, username, password}
+	for i, c := range u.components() {
+		if !c.matchString(inputs[i]) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-has-regexp-groups
