@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unsafe"
 
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 )
@@ -62,6 +63,34 @@ type URLPattern struct {
 	hash     *component
 }
 
+// Size estimates the bytes that u retains, most of them in its compiled regexps.
+// It errs high for regexps that cannot run one-pass.
+func (u *URLPattern) Size() int {
+	size := int(unsafe.Sizeof(*u))
+	for _, c := range u.components() {
+		size += c.size()
+	}
+
+	return size
+}
+
+// NumInst returns the number of instructions in u's compiled regexps. Test and
+// TestInit take at most time proportional to NumInst times the input length;
+// long literals count one instruction per byte but match much faster.
+func (u *URLPattern) NumInst() int {
+	var n int
+	for _, c := range u.components() {
+		n += c.regexpStats().numInst
+	}
+
+	return n
+}
+
+// components lists the components in the order matching checks them, the most selective first.
+func (u *URLPattern) components() [8]*component {
+	return [...]*component{u.pathname, u.hostname, u.protocol, u.port, u.search, u.hash, u.username, u.password}
+}
+
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-protocol
 func (u *URLPattern) Protocol() string {
 	return u.protocol.patternString
@@ -110,6 +139,24 @@ type component struct {
 	hasRegexpGroups   bool
 	// The full wildcard's "(.*)" only misses newlines, which the URL parser removes.
 	matchesAll bool
+	// stats is set when measured; a shared regexp counts as free.
+	stats    regexpStats
+	measured bool
+}
+
+func (c *component) regexpStats() regexpStats {
+	if c.measured {
+		return c.stats
+	}
+
+	// The regexp compiled, so it parses.
+	stats, _ := measureRegexp(c.regularExpression.String(), maxSizeUnlimited)
+
+	return stats
+}
+
+func (c *component) size() int {
+	return componentSize(c.patternString, c.groupNameList) + c.regexpStats().size
 }
 
 func (c *component) matchString(s string) bool {
@@ -137,7 +184,7 @@ func (c *component) protocolComponentMatchesSpecialScheme() bool {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-create
 func New(input string, baseURL string, options *Options) (*URLPattern, error) {
-	init, err := parseConstructorString(input)
+	init, err := parseConstructorString(input, options.maxSize())
 	if err != nil {
 		return nil, err
 	}
@@ -209,16 +256,35 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	defaultOptions := options{}
 
 	urlPattern := &URLPattern{}
-	urlPattern.protocol, err = compileComponent(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
+
+	maxSize := opt.maxSize()
+	if maxSize < maxSizeUnlimited {
+		maxSize -= int(unsafe.Sizeof(*urlPattern))
+	}
+
+	compile := func(input string, cb encodingCallback, o options) (*component, error) {
+		c, err := compileComponent(input, cb, o, maxSize)
+		if err != nil {
+			return nil, err
+		}
+
+		if maxSize < maxSizeUnlimited {
+			maxSize -= c.size()
+		}
+
+		return c, nil
+	}
+
+	urlPattern.protocol, err = compile(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
 	if err != nil {
 		return nil, err
 	}
-	urlPattern.username, err = compileComponent(*processedInit.Username, canonicalizeUsername, defaultOptions)
+	urlPattern.username, err = compile(*processedInit.Username, canonicalizeUsername, defaultOptions)
 	if err != nil {
 		return nil, err
 	}
 
-	urlPattern.password, err = compileComponent(*processedInit.Password, canonicalizePassword, defaultOptions)
+	urlPattern.password, err = compile(*processedInit.Password, canonicalizePassword, defaultOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -230,17 +296,17 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	hostnameOptions := options{delimiterCodePoint: '.'}
 	switch {
 	case hostnamePatternIsIPv6Address(*processedInit.Hostname):
-		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
+		urlPattern.hostname, err = compile(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
 	case protocolMatchesSpecialScheme || *processedInit.Protocol == "*":
-		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeDomainName, hostnameOptions)
+		urlPattern.hostname, err = compile(*processedInit.Hostname, canonicalizeDomainName, hostnameOptions)
 	default:
-		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, func(s string) (string, error) { return canonicalizeHostname(s, "") }, hostnameOptions)
+		urlPattern.hostname, err = compile(*processedInit.Hostname, func(s string) (string, error) { return canonicalizeHostname(s, "") }, hostnameOptions)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	urlPattern.port, err = compileComponent(*processedInit.Port, func(s string) (string, error) { return canonicalizePort(s, "") }, defaultOptions)
+	urlPattern.port, err = compile(*processedInit.Port, func(s string) (string, error) { return canonicalizePort(s, "") }, defaultOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -254,23 +320,23 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		pathCompileOptions := pathnameOptions
 		pathCompileOptions.ignoreCase = opt.IgnoreCase
 
-		urlPattern.pathname, err = compileComponent(*processedInit.Pathname, canonicalizePathname, pathCompileOptions)
+		urlPattern.pathname, err = compile(*processedInit.Pathname, canonicalizePathname, pathCompileOptions)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		urlPattern.pathname, err = compileComponent(*processedInit.Pathname, canonicalizeOpaquePathname, compileOptions)
+		urlPattern.pathname, err = compile(*processedInit.Pathname, canonicalizeOpaquePathname, compileOptions)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	urlPattern.search, err = compileComponent(*processedInit.Search, canonicalizeSearch, compileOptions)
+	urlPattern.search, err = compile(*processedInit.Search, canonicalizeSearch, compileOptions)
 	if err != nil {
 		return nil, err
 	}
 
-	urlPattern.hash, err = compileComponent(*processedInit.Hash, canonicalizeHash, compileOptions)
+	urlPattern.hash, err = compile(*processedInit.Hash, canonicalizeHash, compileOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -341,11 +407,10 @@ func parseInput(input, baseURLString string) (*url.Url, bool) {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-match
 func (u *URLPattern) match(protocol, username, password, hostname, port, pathname, search, hash string) *URLPatternResult {
-	components := [...]*component{u.pathname, u.hostname, u.protocol, u.port, u.search, u.hash, u.username, u.password}
 	inputs := [...]string{pathname, hostname, protocol, port, search, hash, username, password}
 
-	var results [len(components)]URLPatternComponentResult
-	for i, c := range components {
+	var results [len(inputs)]URLPatternComponentResult
+	for i, c := range u.components() {
 		execResult := c.findStringSubmatch(inputs[i])
 		if execResult == nil {
 			return nil
@@ -432,6 +497,18 @@ func createComponentMatchResult(component component, input string, execResult []
 
 type Options struct {
 	IgnoreCase bool
+
+	// MaxSize, when positive, rejects with a [regexp/syntax.ErrLarge] error,
+	// before compiling it, a pattern whose [URLPattern.Size] would exceed MaxSize.
+	MaxSize int
+}
+
+func (o *Options) maxSize() int {
+	if o == nil || o.MaxSize <= 0 {
+		return maxSizeUnlimited
+	}
+
+	return o.MaxSize
 }
 
 // https://urlpattern.spec.whatwg.org/#dictdef-urlpatterninit

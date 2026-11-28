@@ -4,6 +4,8 @@
 package fuzz
 
 import (
+	"errors"
+	"regexp/syntax"
 	"testing"
 
 	"github.com/dunglas/go-urlpattern"
@@ -45,8 +47,19 @@ func FuzzNew(f *testing.F) {
 		_ = p.Hash()
 		_ = p.HasRegexpGroups()
 
-		_ = p.Test(pattern, baseURL)
-		_ = p.Exec(pattern, baseURL)
+		if p.Test(pattern, baseURL) != (p.Exec(pattern, baseURL) != nil) {
+			t.Fatal("Test and Exec disagree")
+		}
+
+		size := p.Size()
+		if _, err := urlpattern.New(pattern, baseURL, &urlpattern.Options{MaxSize: size}); err != nil {
+			t.Fatalf("MaxSize = Size(): %v", err)
+		}
+
+		var se *syntax.Error
+		if _, err := urlpattern.New(pattern, baseURL, &urlpattern.Options{MaxSize: size - 1}); !errors.As(err, &se) || se.Code != syntax.ErrLarge {
+			t.Fatalf("MaxSize = Size() - 1: got %v, want ErrLarge", err)
+		}
 	})
 }
 
@@ -74,7 +87,8 @@ func FuzzURLPatternInit(f *testing.F) {
 			return
 		}
 
-		_ = p.TestInit(init)
-		_ = p.ExecInit(init)
+		if p.TestInit(init) != (p.ExecInit(init) != nil) {
+			t.Fatal("TestInit and ExecInit disagree")
+		}
 	})
 }

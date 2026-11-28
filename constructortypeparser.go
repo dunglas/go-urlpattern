@@ -2,6 +2,7 @@ package urlpattern
 
 import (
 	"regexp"
+	"regexp/syntax"
 	"strings"
 
 	"golang.org/x/exp/utf8string"
@@ -22,6 +23,7 @@ type constructorTypeParser struct {
 	hostnameIPv6BracketDepth      int
 	protocolMatchesASpecialScheme bool
 	state                         state
+	maxSize                       int
 }
 
 // https://urlpattern.spec.whatwg.org/#constructor-string-parser-state
@@ -52,13 +54,14 @@ func newConstructorTypeParser(input string, tokenList []token) constructorTypePa
 }
 
 // https://urlpattern.spec.whatwg.org/#constructor-string-parsing
-func parseConstructorString(input string) (*URLPatternInit, error) {
+func parseConstructorString(input string, maxSize int) (*URLPatternInit, error) {
 	tl, err := tokenize(input, tokenizePolicyLenient)
 	if err != nil {
 		return nil, err
 	}
 
 	p := newConstructorTypeParser(input, tl)
+	p.maxSize = maxSize
 
 	tlLen := len(p.tokenList)
 
@@ -375,7 +378,7 @@ func (p *constructorTypeParser) isProtocolSuffix() bool {
 // https://urlpattern.spec.whatwg.org/#compute-protocol-matches-a-special-scheme-flag
 func (p *constructorTypeParser) computeProtocolMatchesSpecialSchemeFlag() error {
 	protocol := p.makeComponentString()
-	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, options{})
+	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, options{}, p.maxSize)
 	if err != nil {
 		return err
 	}
@@ -437,7 +440,8 @@ var sharedComponentRegexps = map[string]*regexp.Regexp{ //nolint:gochecknoglobal
 const fullWildcardRegexp = `\A(?:(.*))\z`
 
 // https://urlpattern.spec.whatwg.org/#compile-a-component
-func compileComponent(input string, encodencodingCallback encodingCallback, options options) (*component, error) {
+// maxSize bounds the estimated size of the component.
+func compileComponent(input string, encodencodingCallback encodingCallback, options options, maxSize int) (*component, error) {
 	partList, err := parsePatternString(input, options, encodencodingCallback)
 	if err != nil {
 		return nil, err
@@ -449,36 +453,51 @@ func compileComponent(input string, encodencodingCallback encodingCallback, opti
 		return nil, err
 	}
 
-	// Most components of a typical pattern are the full wildcard or empty:
-	// username, password, search and hash default to the full wildcard and the
-	// port is often empty. Their generated regular expressions are a tiny fixed
-	// set of constant strings, so reuse a shared precompiled *regexp.Regexp
-	// (safe for concurrent use) instead of paying regexp.Compile per component.
-	regularExpression, ok := sharedComponentRegexps[regularExpressionString]
-	if !ok {
-		var err error
-
-		regularExpression, err = regexp.Compile(regularExpressionString)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	patternString, err := partList.generatePatternString(options)
 	if err != nil {
 		return nil, err
 	}
 
-	var hasRegexpGroups bool
+	c := &component{patternString: patternString, groupNameList: nameList}
+	limited := maxSize < maxSizeUnlimited
+
+	// Most components of a typical pattern are the full wildcard or empty:
+	// username, password, search and hash default to the full wildcard and the
+	// port is often empty. Their generated regular expressions are a tiny fixed
+	// set of constant strings, so reuse a shared precompiled *regexp.Regexp
+	// (safe for concurrent use) instead of paying regexp.Compile per component.
+	var shared bool
+	if c.regularExpression, shared = sharedComponentRegexps[regularExpressionString]; shared {
+		c.measured = true
+	} else if limited {
+		// Measuring costs about half a compilation, so it is done only to enforce a limit.
+		if c.stats, err = measureRegexp(regularExpressionString, maxSize); err != nil {
+			return nil, err
+		}
+
+		c.measured = true
+	}
+
+	// Checked before compiling: the allocation itself is what the limit bounds.
+	if limited && c.size() > maxSize {
+		return nil, &syntax.Error{Code: syntax.ErrLarge, Expr: regularExpressionString}
+	}
+
+	if !shared {
+		if c.regularExpression, err = regexp.Compile(regularExpressionString); err != nil {
+			return nil, err
+		}
+	}
+
 	for _, part := range partList {
 		if part.pType == partRegexp {
-			hasRegexpGroups = true
+			c.hasRegexpGroups = true
 
 			break
 		}
 	}
 
-	matchesAll := strings.TrimPrefix(regularExpressionString, "(?i)") == fullWildcardRegexp
+	c.matchesAll = strings.TrimPrefix(regularExpressionString, "(?i)") == fullWildcardRegexp
 
-	return &component{patternString, regularExpression, nameList, hasRegexpGroups, matchesAll}, nil
+	return c, nil
 }
