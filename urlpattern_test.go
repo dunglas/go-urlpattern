@@ -124,6 +124,10 @@ func TestURLPattern(t *testing.T) {
 				t.FailNow()
 			}
 
+			if (execResult != nil) != testResult {
+				t.Fatalf("Test returned %t, Exec %#v (%#v)", testResult, execResult, entry)
+			}
+
 			if entry.ExpectedMatch == nil {
 				if execResult != nil {
 					t.Logf("Match must return nil, go %#v (%#v)", execResult, entry)

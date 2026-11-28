@@ -2,6 +2,7 @@ package urlpattern
 
 import (
 	"regexp"
+	"strings"
 
 	"golang.org/x/exp/utf8string"
 )
@@ -427,11 +428,13 @@ func (p *constructorTypeParser) isIPV6Close() bool {
 // once at init; a *regexp.Regexp is safe for concurrent use, so the same
 // instance is shared by every component whose generated expression matches.
 var sharedComponentRegexps = map[string]*regexp.Regexp{ //nolint:gochecknoglobals
-	`\A(?:(.*))\z`:     regexp.MustCompile(`\A(?:(.*))\z`),
-	`(?i)\A(?:(.*))\z`: regexp.MustCompile(`(?i)\A(?:(.*))\z`),
-	`\A(?:)\z`:         regexp.MustCompile(`\A(?:)\z`),
-	`(?i)\A(?:)\z`:     regexp.MustCompile(`(?i)\A(?:)\z`),
+	fullWildcardRegexp:          regexp.MustCompile(fullWildcardRegexp),
+	"(?i)" + fullWildcardRegexp: regexp.MustCompile("(?i)" + fullWildcardRegexp),
+	`\A(?:)\z`:                  regexp.MustCompile(`\A(?:)\z`),
+	`(?i)\A(?:)\z`:              regexp.MustCompile(`(?i)\A(?:)\z`),
 }
+
+const fullWildcardRegexp = `\A(?:(.*))\z`
 
 // https://urlpattern.spec.whatwg.org/#compile-a-component
 func compileComponent(input string, encodencodingCallback encodingCallback, options options) (*component, error) {
@@ -475,5 +478,7 @@ func compileComponent(input string, encodencodingCallback encodingCallback, opti
 		}
 	}
 
-	return &component{patternString, regularExpression, nameList, hasRegexpGroups}, nil
+	matchesAll := strings.TrimPrefix(regularExpressionString, "(?i)") == fullWildcardRegexp
+
+	return &component{patternString, regularExpression, nameList, hasRegexpGroups, matchesAll}, nil
 }
