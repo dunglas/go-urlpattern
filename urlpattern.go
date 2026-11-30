@@ -460,13 +460,10 @@ type Options struct {
 	// the groups, as RFC 9842 and Service Worker static routing require.
 	RejectRegexpGroups bool
 
-	// Untrusted applies safeguards for patterns from untrusted sources: it refuses
-	// patterns or base URLs longer than [MaxUntrustedLength] and regexp groups
-	// whose compiled size or matching time can grow faster than their length
-	// (such as inline flags like (?i) or alternations inside counted
-	// repetitions; [Options.IgnoreCase] stays supported). The safeguards may
-	// change in any release, with no backward compatibility promise. Callers still
-	// bound how many patterns they compile.
+	// Untrusted refuses patterns and base URLs longer than [MaxUntrustedLength],
+	// and regexp groups whose compiled size or matching time can grow faster than
+	// their length. The safeguards may change in any release, with no backward
+	// compatibility promise. Callers still bound how many patterns they compile.
 	Untrusted bool
 }
 

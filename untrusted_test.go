@@ -17,6 +17,7 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 
 	for _, g := range []string{
 		`\d+`, `news|alerts`, `[0-9a-f]{8}`, `\d{4}`, `.{16,}`, `[^/]+`, `(?:a|b)+`, `(?:a|b){8}`, `[a-z0-9-]+`, `\w*?`, `[^\x00-\x7f]`, `(?<x>a)`,
+		`\x{e9}`, `[\x{e9}]`, `[a-\x{e9}]`, `[\x{80}-\x{81}]`, `[[:alpha:]]+`, `[!#%'+\-/13579;=?ACEGIKMOQSUWY_acegikmoqsuwy}]{16}`,
 	} {
 		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); err != nil {
 			t.Errorf("(%s): %v", g, err)
@@ -24,7 +25,7 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 	}
 
 	for _, g := range []string{
-		`\d{17}`, `\d{2,4}`, `\pL+`, `[^\PL]`, `(?i)a`, `\x{e9}`, `[\x{e9}]`, `[a-\x{e9}]`, `[\x{80}-\x{81}]`, `(?:a{2}){2}`, `(?:a+){2}`, `(?:a|){16}`, `(?:.|){16}`, `(?:a|b|){2}`, `(?:foo|bar){2}`, `^a`, `\ba`,
+		`\d{17}`, `\d{2,4}`, `\pL+`, `[^\PL]`, `\p{Greek}`, `(?i)a`, `(?:a{2}){2}`, `(?:a+){2}`, `(?:a|){16}`, `(?:.|){16}`, `(?:a|b|){2}`, `(?:foo|bar){2}`, `^a`, `\ba`,
 	} {
 		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); !errors.Is(err, urlpattern.ErrRegexpGroup) {
 			t.Errorf("(%s): want ErrRegexpGroup, got %v", g, err)

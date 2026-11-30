@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp/syntax"
-	"unicode"
-	"unicode/utf8"
 )
 
 // ErrRegexpGroup reports a regexp group refused by [Options.RejectRegexpGroups]
@@ -41,8 +39,13 @@ func (g regexpGroupPolicy) check(expr string) error {
 	case rejectRegexpGroups:
 		return ErrRegexpGroup
 	case restrictRegexpGroups:
-		re, err := syntax.Parse(expr, syntax.Perl)
+		// Unicode classes such as \pL span hundreds of ranges in a few bytes.
+		re, err := syntax.Parse(expr, syntax.Perl&^syntax.UnicodeGroups)
 		if err != nil {
+			if _, perr := syntax.Parse(expr, syntax.Perl); perr == nil {
+				return fmt.Errorf("%w: a Unicode class", ErrRegexpGroup)
+			}
+
 			return err
 		}
 
@@ -57,32 +60,14 @@ func (g regexpGroupPolicy) check(expr string) error {
 
 // restrictedRegexpViolation keeps compiled size and matching time linear in the
 // length of the group: no construct expands more than maxRegexpGroupRepeat
-// times, and ASCII-only classes keep one-pass tables small.
+// times, and each range of a class takes at least a byte of the group.
 func restrictedRegexpViolation(re *syntax.Regexp, inCountedRepeat bool) string {
 	if re.Flags&syntax.FoldCase != 0 {
 		return "case folding"
 	}
 
 	switch re.Op {
-	case syntax.OpLiteral:
-		for _, r := range re.Rune {
-			if r >= utf8.RuneSelf {
-				return "a non-ASCII character"
-			}
-		}
-	case syntax.OpCharClass:
-		// Allow ASCII classes and negated ASCII classes (whose final range ends at unicode.MaxRune).
-		for i := 0; i < len(re.Rune); i += 2 {
-			lo, hi := re.Rune[i], re.Rune[i+1]
-			if i+2 == len(re.Rune) && hi == unicode.MaxRune && lo <= utf8.RuneSelf {
-				continue
-			}
-
-			if lo >= utf8.RuneSelf || hi >= utf8.RuneSelf {
-				return "a non-ASCII class"
-			}
-		}
-	case syntax.OpAnyCharNotNL:
+	case syntax.OpLiteral, syntax.OpAnyCharNotNL, syntax.OpCharClass:
 	case syntax.OpEmptyMatch:
 		if inCountedRepeat {
 			return "an empty match inside a counted repetition"
