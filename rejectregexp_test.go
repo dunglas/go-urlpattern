@@ -65,8 +65,8 @@ func TestRejectRegexpGroupsWPT(t *testing.T) {
 	}
 
 	for i := range data {
-		p, err := newPattern(t, &data[i], false)
-		_, rerr := newPattern(t, &data[i], true)
+		p, err := newPattern(t, &data[i], urlpattern.Options{})
+		_, rerr := newPattern(t, &data[i], urlpattern.Options{RejectRegexpGroups: true})
 
 		if err != nil {
 			if rerr == nil {

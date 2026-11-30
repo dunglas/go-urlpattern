@@ -1,0 +1,109 @@
+package urlpattern_test
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/dunglas/go-urlpattern"
+)
+
+func TestUntrustedRegexpGroups(t *testing.T) {
+	t.Parallel()
+
+	opts := &urlpattern.Options{Untrusted: true}
+
+	for _, g := range []string{
+		`\d+`, `news|alerts`, `[0-9a-f]{8}`, `\d{4}`, `.{16,}`, `[^/]+`, `(?:a|b)+`, `[a-z0-9-]+`, `\w*?`,
+	} {
+		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); err != nil {
+			t.Errorf("(%s): %v", g, err)
+		}
+	}
+
+	for _, g := range []string{
+		`\d{17}`, `\d{2,4}`, `\pL+`, `[^\PL]`, `(?i)a`, `\x{e9}`, `[\x{e9}]`, `(?:a{2}){2}`, `(?:a+){2}`, `^a`, `\ba`,
+	} {
+		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); !errors.Is(err, urlpattern.ErrRegexpGroup) {
+			t.Errorf("(%s): want ErrRegexpGroup, got %v", g, err)
+		}
+	}
+
+	// The constructor string compiles the protocol early.
+	if _, err := urlpattern.New(`(\pL+)://example.com/*`, "", opts); !errors.Is(err, urlpattern.ErrRegexpGroup) {
+		t.Errorf("protocol: want ErrRegexpGroup, got %v", err)
+	}
+
+	// RejectRegexpGroups wins.
+	if _, err := urlpattern.New(`https://example.com/items/(\d+)`, "", &urlpattern.Options{RejectRegexpGroups: true, Untrusted: true}); !errors.Is(err, urlpattern.ErrRegexpGroup) {
+		t.Errorf("both options: want ErrRegexpGroup, got %v", err)
+	}
+
+	u, err := urlpattern.New(`https://example.com/items/:id(\d{4})`, "", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !u.Test("https://example.com/items/2026", "") || u.Test("https://example.com/items/26", "") {
+		t.Error("restricted groups still constrain matches")
+	}
+}
+
+func TestUntrustedLength(t *testing.T) {
+	t.Parallel()
+
+	opts := &urlpattern.Options{Untrusted: true}
+	prefix := "https://example.com/"
+
+	if _, err := urlpattern.New(prefix+strings.Repeat("a", urlpattern.MaxUntrustedLength-len(prefix)), "", opts); err != nil {
+		t.Errorf("pattern of the maximum length: %v", err)
+	}
+
+	if _, err := urlpattern.New(prefix+strings.Repeat("a", urlpattern.MaxUntrustedLength-len(prefix)+1), "", opts); !errors.Is(err, urlpattern.ErrPatternTooLong) {
+		t.Errorf("want ErrPatternTooLong, got %v", err)
+	}
+
+	// The components of an init share the limit.
+	half := "/" + strings.Repeat("a", urlpattern.MaxUntrustedLength/2)
+	if _, err := (&urlpattern.URLPatternInit{Pathname: &half, Search: &half}).New(opts); !errors.Is(err, urlpattern.ErrPatternTooLong) {
+		t.Errorf("init: want ErrPatternTooLong, got %v", err)
+	}
+
+	if _, err := urlpattern.New(prefix+strings.Repeat("a", urlpattern.MaxUntrustedLength), "", nil); err != nil {
+		t.Errorf("trusted patterns have no limit: %v", err)
+	}
+}
+
+func TestUntrustedRegexpGroupsWPT(t *testing.T) {
+	t.Parallel()
+
+	content, err := os.ReadFile("testdata/urlpatterntestdata.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var data []Entry
+	if err := json.Unmarshal(content, &data); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range data {
+		_, err := newPattern(t, &data[i], urlpattern.Options{})
+		_, rerr := newPattern(t, &data[i], urlpattern.Options{Untrusted: true})
+
+		if err != nil {
+			if rerr == nil {
+				t.Errorf("%d: invalid pattern accepted with Untrusted: %#v", i, data[i].Pattern)
+			}
+
+			continue
+		}
+
+		// Every valid WPT pattern stays within the restricted syntax.
+		if rerr != nil {
+			t.Errorf("%d: refused: %v: %#v", i, rerr, data[i].Pattern)
+		}
+	}
+}

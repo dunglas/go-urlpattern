@@ -12,6 +12,14 @@ Tested with [web-platform-test](https://web-platform-tests.org) test suite.
 
 [Read the docs on Go Packages](https://pkg.go.dev/github.com/dunglas/go-urlpattern).
 
+## Untrusted patterns
+
+Regexp groups such as `:id(\d+)` compile to Go regular expressions whose size and matching time can grow much faster than the pattern itself.
+For patterns from untrusted sources, set `Options.Untrusted`: it refuses patterns longer than `MaxUntrustedLength` and regexp groups whose cost can grow faster than their length, while keeping common ones such as `(\d+)`, `(news|alerts)` or `([0-9a-f]{8})`.
+These safeguards may change in any release, with no backward compatibility promise.
+Each pattern's cost then grows linearly with its length, so also bound how many patterns you compile, or their total length.
+Set `Options.RejectRegexpGroups` instead to refuse all regexp groups, as RFC 9842 requires.
+
 ## Limitations
 
 * Some [advanced unicode features (JavaScript's `v` mode)](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/unicodeSets) are not supported, because they are not supported by Go regular expressions.
