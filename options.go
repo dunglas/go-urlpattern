@@ -6,4 +6,5 @@ type options struct {
 	delimiterCodePoint byte
 	prefixCodePoint    byte
 	ignoreCase         bool
+	rejectRegexp       bool
 }

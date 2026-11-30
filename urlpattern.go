@@ -62,6 +62,11 @@ type URLPattern struct {
 	hash     *component
 }
 
+// components lists the components in the order matching checks them, the most selective first.
+func (u *URLPattern) components() [8]*component {
+	return [...]*component{u.pathname, u.hostname, u.protocol, u.port, u.search, u.hash, u.username, u.password}
+}
+
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-protocol
 func (u *URLPattern) Protocol() string {
 	return u.protocol.patternString
@@ -108,12 +113,26 @@ type component struct {
 	regularExpression *regexp.Regexp
 	groupNameList     []string
 	hasRegexpGroups   bool
+	// The full wildcard's "(.*)" only misses newlines, which the URL parser removes.
+	matchesAll bool
+}
+
+func (c *component) matchString(s string) bool {
+	return c.matchesAll || c.regularExpression.MatchString(s)
+}
+
+func (c *component) findStringSubmatch(s string) []string {
+	if c.matchesAll {
+		return []string{s, s}
+	}
+
+	return c.regularExpression.FindStringSubmatch(s)
 }
 
 // https://urlpattern.spec.whatwg.org/#protocol-component-matches-a-special-scheme
 func (c *component) protocolComponentMatchesSpecialScheme() bool {
 	for scheme := range specialSchemeSet {
-		if c.regularExpression.MatchString(scheme) {
+		if c.matchString(scheme) {
 			return true
 		}
 	}
@@ -123,7 +142,7 @@ func (c *component) protocolComponentMatchesSpecialScheme() bool {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-create
 func New(input string, baseURL string, options *Options) (*URLPattern, error) {
-	init, err := parseConstructorString(input)
+	init, err := parseConstructorString(input, options != nil && options.RejectRegexpGroups)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +211,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		}
 	}
 
-	defaultOptions := options{}
+	defaultOptions := options{rejectRegexp: opt.RejectRegexpGroups}
 
 	urlPattern := &URLPattern{}
 	urlPattern.protocol, err = compileComponent(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
@@ -213,7 +232,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 	protocolMatchesSpecialScheme := urlPattern.protocol.protocolComponentMatchesSpecialScheme()
 
-	hostnameOptions := options{delimiterCodePoint: '.'}
+	hostnameOptions := options{delimiterCodePoint: '.', rejectRegexp: opt.RejectRegexpGroups}
 	switch {
 	case hostnamePatternIsIPv6Address(*processedInit.Hostname):
 		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
@@ -234,7 +253,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	compileOptions := defaultOptions
 	compileOptions.ignoreCase = opt.IgnoreCase
 
-	pathnameOptions := options{'/', '/', false}
+	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', rejectRegexp: opt.RejectRegexpGroups}
 
 	if protocolMatchesSpecialScheme {
 		pathCompileOptions := pathnameOptions
@@ -266,34 +285,14 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-exec
 func (u *URLPattern) ExecInit(input *URLPatternInit) *URLPatternResult {
-	protocol := ""
-	username := ""
-	password := ""
-	hostname := ""
-	port := ""
-	pathname := ""
-	search := ""
-	hash := ""
-
-	inputs := []*URLPatternInit{input}
-
-	applyResult, err := input.process(initTypeURL, &protocol, &username, &password, &hostname, &port, &pathname, &search, &hash)
-	if err != nil {
+	c, ok := processInput(input)
+	if !ok {
 		return nil
 	}
 
-	protocol = *applyResult.Protocol
-	username = *applyResult.Username
-	password = *applyResult.Password
-	hostname = *applyResult.Hostname
-	port = *applyResult.Port
-	pathname = *applyResult.Pathname
-	search = *applyResult.Search
-	hash = *applyResult.Hash
-
-	r := u.match(protocol, username, password, hostname, port, pathname, search, hash)
+	r := u.match(*c.Protocol, *c.Username, *c.Password, *c.Hostname, *c.Port, *c.Pathname, *c.Search, *c.Hash)
 	if r != nil {
-		r.InitInputs = inputs
+		r.InitInputs = []*URLPatternInit{input}
 	}
 
 	return r
@@ -301,22 +300,8 @@ func (u *URLPattern) ExecInit(input *URLPatternInit) *URLPatternResult {
 
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-exec
 func (u *URLPattern) Exec(input, baseURLString string) *URLPatternResult {
-	inputs := []string{input}
-
-	var baseURL *url.Url
-	var err error
-
-	if baseURLString != "" {
-		baseURL, err = url.Parse(baseURLString)
-		if err != nil {
-			return nil
-		}
-
-		inputs = append(inputs, baseURLString)
-	}
-
-	ur, err := basicParse(urlParser, input, baseURL, nil, url.NoState)
-	if err != nil {
+	ur, ok := parseInput(input, baseURLString)
+	if !ok {
 		return nil
 	}
 
@@ -325,55 +310,98 @@ func (u *URLPattern) Exec(input, baseURLString string) *URLPatternResult {
 		ur.Port(), ur.Pathname(), ur.Query(), ur.Fragment(),
 	)
 	if r != nil {
-		r.Inputs = inputs
+		if baseURLString == "" {
+			r.Inputs = []string{input}
+		} else {
+			r.Inputs = []string{input, baseURLString}
+		}
 	}
 
 	return r
 }
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-match
-func (u *URLPattern) match(protocol, username, password, hostname, port, pathname, search, hash string) *URLPatternResult {
-	protocolExecResult := u.protocol.regularExpression.FindStringSubmatch(protocol)
-	usernameExecResult := u.username.regularExpression.FindStringSubmatch(username)
-	passwordExecResult := u.password.regularExpression.FindStringSubmatch(password)
-	hostnameExecResult := u.hostname.regularExpression.FindStringSubmatch(hostname)
-	portExecResult := u.port.regularExpression.FindStringSubmatch(port)
-	pathnameExecResult := u.pathname.regularExpression.FindStringSubmatch(pathname)
-	searchExecResult := u.search.regularExpression.FindStringSubmatch(search)
-	hashExecResult := u.hash.regularExpression.FindStringSubmatch(hash)
+func processInput(input *URLPatternInit) (*URLPatternInit, bool) {
+	var protocol, username, password, hostname, port, pathname, search, hash string
 
-	if protocolExecResult == nil ||
-		usernameExecResult == nil ||
-		passwordExecResult == nil ||
-		hostnameExecResult == nil ||
-		portExecResult == nil ||
-		pathnameExecResult == nil ||
-		searchExecResult == nil ||
-		hashExecResult == nil {
-		return nil
+	c, err := input.process(initTypeURL, &protocol, &username, &password, &hostname, &port, &pathname, &search, &hash)
+
+	return c, err == nil
+}
+
+// https://urlpattern.spec.whatwg.org/#url-pattern-match
+func parseInput(input, baseURLString string) (*url.Url, bool) {
+	var baseURL *url.Url
+
+	if baseURLString != "" {
+		var err error
+		if baseURL, err = url.Parse(baseURLString); err != nil {
+			return nil, false
+		}
 	}
 
-	result := &URLPatternResult{}
-	result.Protocol = createComponentMatchResult(*u.protocol, protocol, protocolExecResult)
-	result.Username = createComponentMatchResult(*u.username, username, usernameExecResult)
-	result.Password = createComponentMatchResult(*u.password, password, passwordExecResult)
-	result.Hostname = createComponentMatchResult(*u.hostname, hostname, hostnameExecResult)
-	result.Port = createComponentMatchResult(*u.port, port, portExecResult)
-	result.Pathname = createComponentMatchResult(*u.pathname, pathname, pathnameExecResult)
-	result.Search = createComponentMatchResult(*u.search, search, searchExecResult)
-	result.Hash = createComponentMatchResult(*u.hash, hash, hashExecResult)
+	ur, err := basicParse(urlParser, input, baseURL, nil, url.NoState)
 
-	return result
+	return ur, err == nil
+}
+
+// https://urlpattern.spec.whatwg.org/#url-pattern-match
+func (u *URLPattern) match(protocol, username, password, hostname, port, pathname, search, hash string) *URLPatternResult {
+	components := u.components()
+	inputs := [...]string{pathname, hostname, protocol, port, search, hash, username, password}
+
+	// Groups are built once every component matches, so a late mismatch allocates no map.
+	var execResults [len(components)][]string
+	for i, c := range components {
+		if execResults[i] = c.findStringSubmatch(inputs[i]); execResults[i] == nil {
+			return nil
+		}
+	}
+
+	var results [len(components)]URLPatternComponentResult
+	for i, c := range components {
+		results[i] = createComponentMatchResult(*c, inputs[i], execResults[i])
+	}
+
+	return &URLPatternResult{
+		Pathname: results[0],
+		Hostname: results[1],
+		Protocol: results[2],
+		Port:     results[3],
+		Search:   results[4],
+		Hash:     results[5],
+		Username: results[6],
+		Password: results[7],
+	}
 }
 
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-test
 func (u *URLPattern) Test(input, baseURL string) bool {
-	return u.Exec(input, baseURL) != nil
+	ur, ok := parseInput(input, baseURL)
+
+	return ok && u.test(
+		ur.Scheme(), ur.Username(), ur.Password(), ur.Hostname(),
+		ur.Port(), ur.Pathname(), ur.Query(), ur.Fragment(),
+	)
 }
 
 // https://urlpattern.spec.whatwg.org/#dom-urlpattern-test
 func (u *URLPattern) TestInit(input *URLPatternInit) bool {
-	return u.ExecInit(input) != nil
+	c, ok := processInput(input)
+
+	return ok && u.test(*c.Protocol, *c.Username, *c.Password, *c.Hostname, *c.Port, *c.Pathname, *c.Search, *c.Hash)
+}
+
+// test is match without the groups: the regexps track no captures and stop at the first mismatch.
+func (u *URLPattern) test(protocol, username, password, hostname, port, pathname, search, hash string) bool {
+	inputs := [...]string{pathname, hostname, protocol, port, search, hash, username, password}
+	for i, c := range u.components() {
+		if !c.matchString(inputs[i]) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-has-regexp-groups
@@ -413,6 +441,10 @@ func createComponentMatchResult(component component, input string, execResult []
 
 type Options struct {
 	IgnoreCase bool
+
+	// RejectRegexpGroups refuses patterns with regexp groups without compiling
+	// the groups, as RFC 9842 and Service Worker static routing require.
+	RejectRegexpGroups bool
 }
 
 // https://urlpattern.spec.whatwg.org/#dictdef-urlpatterninit

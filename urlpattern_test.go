@@ -54,7 +54,7 @@ func TestURLPattern(t *testing.T) {
 
 	for i, entry := range data {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			pattern, err := newPattern(t, &entry)
+			pattern, err := newPattern(t, &entry, false)
 
 			if e, _ := entry.ExpectedObj.(string); e == "error" {
 				if err == nil {
@@ -124,6 +124,10 @@ func TestURLPattern(t *testing.T) {
 				t.FailNow()
 			}
 
+			if (execResult != nil) != testResult {
+				t.Fatalf("Test returned %t, Exec %#v (%#v)", testResult, execResult, entry)
+			}
+
 			if entry.ExpectedMatch == nil {
 				if execResult != nil {
 					t.Logf("Match must return nil, go %#v (%#v)", execResult, entry)
@@ -146,11 +150,11 @@ func TestURLPattern(t *testing.T) {
 	}
 }
 
-func newPattern(t *testing.T, entry *Entry) (*urlpattern.URLPattern, error) {
+func newPattern(t *testing.T, entry *Entry, rejectRegexpGroups bool) (*urlpattern.URLPattern, error) {
 	t.Helper()
 
 	var baseURL string
-	options := &urlpattern.Options{}
+	options := &urlpattern.Options{RejectRegexpGroups: rejectRegexpGroups}
 
 	switch len(entry.Pattern) {
 	case 0:

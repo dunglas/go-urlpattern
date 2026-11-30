@@ -45,8 +45,9 @@ func FuzzNew(f *testing.F) {
 		_ = p.Hash()
 		_ = p.HasRegexpGroups()
 
-		_ = p.Test(pattern, baseURL)
-		_ = p.Exec(pattern, baseURL)
+		if p.Test(pattern, baseURL) != (p.Exec(pattern, baseURL) != nil) {
+			t.Fatal("Test and Exec disagree")
+		}
 	})
 }
 
@@ -74,7 +75,8 @@ func FuzzURLPatternInit(f *testing.F) {
 			return
 		}
 
-		_ = p.TestInit(init)
-		_ = p.ExecInit(init)
+		if p.TestInit(init) != (p.ExecInit(init) != nil) {
+			t.Fatal("TestInit and ExecInit disagree")
+		}
 	})
 }
