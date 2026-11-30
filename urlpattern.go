@@ -347,17 +347,20 @@ func parseInput(input, baseURLString string) (*url.Url, bool) {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-match
 func (u *URLPattern) match(protocol, username, password, hostname, port, pathname, search, hash string) *URLPatternResult {
-	components := [...]*component{u.pathname, u.hostname, u.protocol, u.port, u.search, u.hash, u.username, u.password}
+	components := u.components()
 	inputs := [...]string{pathname, hostname, protocol, port, search, hash, username, password}
+
+	// Groups are built once every component matches, so a late mismatch allocates no map.
+	var execResults [len(components)][]string
+	for i, c := range components {
+		if execResults[i] = c.findStringSubmatch(inputs[i]); execResults[i] == nil {
+			return nil
+		}
+	}
 
 	var results [len(components)]URLPatternComponentResult
 	for i, c := range components {
-		execResult := c.findStringSubmatch(inputs[i])
-		if execResult == nil {
-			return nil
-		}
-
-		results[i] = createComponentMatchResult(*c, inputs[i], execResult)
+		results[i] = createComponentMatchResult(*c, inputs[i], execResults[i])
 	}
 
 	return &URLPatternResult{
