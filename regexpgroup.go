@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp/syntax"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -46,7 +47,7 @@ func (g regexpGroupPolicy) check(expr string) error {
 		}
 
 		if reason := restrictedRegexpViolation(re, false); reason != "" {
-			return fmt.Errorf("%w: %s in %q", ErrRegexpGroup, reason, expr)
+			return fmt.Errorf("%w: %s", ErrRegexpGroup, reason)
 		}
 	case allowRegexpGroups:
 	}
@@ -70,13 +71,22 @@ func restrictedRegexpViolation(re *syntax.Regexp, inCountedRepeat bool) string {
 			}
 		}
 	case syntax.OpCharClass:
-		// A negated ASCII class still ends at the maximum rune, but starts each range in ASCII.
+		// Allow ASCII classes and negated ASCII classes (whose final range ends at unicode.MaxRune).
 		for i := 0; i < len(re.Rune); i += 2 {
-			if re.Rune[i] > utf8.RuneSelf {
+			lo, hi := re.Rune[i], re.Rune[i+1]
+			if i+2 == len(re.Rune) && hi == unicode.MaxRune && lo <= utf8.RuneSelf {
+				continue
+			}
+
+			if lo >= utf8.RuneSelf || hi >= utf8.RuneSelf {
 				return "a non-ASCII class"
 			}
 		}
-	case syntax.OpAnyCharNotNL, syntax.OpEmptyMatch:
+	case syntax.OpAnyCharNotNL:
+	case syntax.OpEmptyMatch:
+		if inCountedRepeat {
+			return "an empty match inside a counted repetition"
+		}
 	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
 		if inCountedRepeat {
 			return "a repetition inside a counted repetition"
@@ -93,7 +103,11 @@ func restrictedRegexpViolation(re *syntax.Regexp, inCountedRepeat bool) string {
 		}
 
 		inCountedRepeat = true
-	case syntax.OpConcat, syntax.OpAlternate, syntax.OpCapture:
+	case syntax.OpConcat, syntax.OpCapture:
+	case syntax.OpAlternate:
+		if inCountedRepeat {
+			return "an alternation inside a counted repetition"
+		}
 	default:
 		return fmt.Sprintf("unsupported syntax %q", re.String())
 	}

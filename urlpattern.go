@@ -148,7 +148,7 @@ func (c *component) protocolComponentMatchesSpecialScheme() bool {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-create
 func New(input string, baseURL string, options *Options) (*URLPattern, error) {
-	if options != nil && options.Untrusted && len(input) > MaxUntrustedLength {
+	if options != nil && options.Untrusted && (len(input) > MaxUntrustedLength || len(baseURL) > MaxUntrustedLength) {
 		return nil, ErrPatternTooLong
 	}
 
@@ -174,7 +174,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		opt = &Options{}
 	}
 
-	if opt.Untrusted && init.patternLength() > MaxUntrustedLength {
+	if opt.Untrusted && (init.patternLength() > MaxUntrustedLength || (init.BaseURL != nil && len(*init.BaseURL) > MaxUntrustedLength)) {
 		return nil, ErrPatternTooLong
 	}
 
@@ -461,8 +461,10 @@ type Options struct {
 	RejectRegexpGroups bool
 
 	// Untrusted applies safeguards for patterns from untrusted sources: it refuses
-	// patterns longer than [MaxUntrustedLength] and regexp groups whose compiled
-	// size or matching time can grow faster than their length. The safeguards may
+	// patterns or base URLs longer than [MaxUntrustedLength] and regexp groups
+	// whose compiled size or matching time can grow faster than their length
+	// (such as inline flags like (?i) or alternations inside counted
+	// repetitions; [Options.IgnoreCase] stays supported). The safeguards may
 	// change in any release, with no backward compatibility promise. Callers still
 	// bound how many patterns they compile.
 	Untrusted bool

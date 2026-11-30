@@ -16,7 +16,7 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 	opts := &urlpattern.Options{Untrusted: true}
 
 	for _, g := range []string{
-		`\d+`, `news|alerts`, `[0-9a-f]{8}`, `\d{4}`, `.{16,}`, `[^/]+`, `(?:a|b)+`, `[a-z0-9-]+`, `\w*?`,
+		`\d+`, `news|alerts`, `[0-9a-f]{8}`, `\d{4}`, `.{16,}`, `[^/]+`, `(?:a|b)+`, `(?:a|b){8}`, `[a-z0-9-]+`, `\w*?`, `[^\x00-\x7f]`, `(?<x>a)`,
 	} {
 		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); err != nil {
 			t.Errorf("(%s): %v", g, err)
@@ -24,7 +24,7 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 	}
 
 	for _, g := range []string{
-		`\d{17}`, `\d{2,4}`, `\pL+`, `[^\PL]`, `(?i)a`, `\x{e9}`, `[\x{e9}]`, `(?:a{2}){2}`, `(?:a+){2}`, `^a`, `\ba`,
+		`\d{17}`, `\d{2,4}`, `\pL+`, `[^\PL]`, `(?i)a`, `\x{e9}`, `[\x{e9}]`, `[a-\x{e9}]`, `[\x{80}-\x{81}]`, `(?:a{2}){2}`, `(?:a+){2}`, `(?:a|){16}`, `(?:.|){16}`, `(?:a|b|){2}`, `(?:foo|bar){2}`, `^a`, `\ba`,
 	} {
 		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); !errors.Is(err, urlpattern.ErrRegexpGroup) {
 			t.Errorf("(%s): want ErrRegexpGroup, got %v", g, err)
@@ -69,6 +69,20 @@ func TestUntrustedLength(t *testing.T) {
 	half := "/" + strings.Repeat("a", urlpattern.MaxUntrustedLength/2)
 	if _, err := (&urlpattern.URLPatternInit{Pathname: &half, Search: &half}).New(opts); !errors.Is(err, urlpattern.ErrPatternTooLong) {
 		t.Errorf("init: want ErrPatternTooLong, got %v", err)
+	}
+
+	if _, err := urlpattern.New("/"+strings.Repeat("a", urlpattern.MaxUntrustedLength-1), "https://example.com/.well-known/mercure", opts); err != nil {
+		t.Errorf("maximum-length relative pattern with base URL: %v", err)
+	}
+
+	longBase := "https://example.com/" + strings.Repeat("a", urlpattern.MaxUntrustedLength)
+	if _, err := urlpattern.New("/foo", longBase, opts); !errors.Is(err, urlpattern.ErrPatternTooLong) {
+		t.Errorf("long base URL: want ErrPatternTooLong, got %v", err)
+	}
+
+	pathname := "/foo"
+	if _, err := (&urlpattern.URLPatternInit{Pathname: &pathname, BaseURL: &longBase}).New(opts); !errors.Is(err, urlpattern.ErrPatternTooLong) {
+		t.Errorf("init long base URL: want ErrPatternTooLong, got %v", err)
 	}
 
 	if _, err := urlpattern.New(prefix+strings.Repeat("a", urlpattern.MaxUntrustedLength), "", nil); err != nil {
