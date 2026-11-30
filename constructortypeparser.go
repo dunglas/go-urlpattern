@@ -21,7 +21,7 @@ type constructorTypeParser struct {
 	groupDepth                    int
 	hostnameIPv6BracketDepth      int
 	protocolMatchesASpecialScheme bool
-	rejectRegexp                  bool
+	regexpGroups                  regexpGroupPolicy
 	state                         state
 }
 
@@ -53,14 +53,14 @@ func newConstructorTypeParser(input string, tokenList []token) constructorTypePa
 }
 
 // https://urlpattern.spec.whatwg.org/#constructor-string-parsing
-func parseConstructorString(input string, rejectRegexp bool) (*URLPatternInit, error) {
+func parseConstructorString(input string, regexpGroups regexpGroupPolicy) (*URLPatternInit, error) {
 	tl, err := tokenize(input, tokenizePolicyLenient)
 	if err != nil {
 		return nil, err
 	}
 
 	p := newConstructorTypeParser(input, tl)
-	p.rejectRegexp = rejectRegexp
+	p.regexpGroups = regexpGroups
 
 	tlLen := len(p.tokenList)
 
@@ -385,7 +385,7 @@ func (p *constructorTypeParser) computeProtocolMatchesSpecialSchemeFlag() error 
 		return nil
 	}
 
-	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, options{rejectRegexp: p.rejectRegexp})
+	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, options{regexpGroups: p.regexpGroups})
 	if err != nil {
 		return err
 	}

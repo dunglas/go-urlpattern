@@ -142,7 +142,7 @@ func (c *component) protocolComponentMatchesSpecialScheme() bool {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-create
 func New(input string, baseURL string, options *Options) (*URLPattern, error) {
-	init, err := parseConstructorString(input, options != nil && options.RejectRegexpGroups)
+	init, err := parseConstructorString(input, options.regexpGroups())
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		}
 	}
 
-	defaultOptions := options{rejectRegexp: opt.RejectRegexpGroups}
+	defaultOptions := options{regexpGroups: opt.regexpGroups()}
 
 	urlPattern := &URLPattern{}
 	urlPattern.protocol, err = compileComponent(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
@@ -232,7 +232,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 	protocolMatchesSpecialScheme := urlPattern.protocol.protocolComponentMatchesSpecialScheme()
 
-	hostnameOptions := options{delimiterCodePoint: '.', rejectRegexp: opt.RejectRegexpGroups}
+	hostnameOptions := options{delimiterCodePoint: '.', regexpGroups: opt.regexpGroups()}
 	switch {
 	case hostnamePatternIsIPv6Address(*processedInit.Hostname):
 		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
@@ -253,7 +253,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	compileOptions := defaultOptions
 	compileOptions.ignoreCase = opt.IgnoreCase
 
-	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', rejectRegexp: opt.RejectRegexpGroups}
+	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', regexpGroups: opt.regexpGroups()}
 
 	if protocolMatchesSpecialScheme {
 		pathCompileOptions := pathnameOptions
@@ -445,6 +445,11 @@ type Options struct {
 	// RejectRegexpGroups refuses patterns with regexp groups without compiling
 	// the groups, as RFC 9842 and Service Worker static routing require.
 	RejectRegexpGroups bool
+
+	// RestrictRegexpGroups refuses regexp groups whose compiled size or matching
+	// time can grow faster than their length. The accepted syntax may change in
+	// any release, with no backward compatibility promise. See [ErrRegexpGroup].
+	RestrictRegexpGroups bool
 }
 
 // https://urlpattern.spec.whatwg.org/#dictdef-urlpatterninit
