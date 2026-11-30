@@ -142,7 +142,7 @@ func (c *component) protocolComponentMatchesSpecialScheme() bool {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-create
 func New(input string, baseURL string, options *Options) (*URLPattern, error) {
-	init, err := parseConstructorString(input)
+	init, err := parseConstructorString(input, options != nil && options.RejectRegexpGroups)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		}
 	}
 
-	defaultOptions := options{}
+	defaultOptions := options{rejectRegexp: opt.RejectRegexpGroups}
 
 	urlPattern := &URLPattern{}
 	urlPattern.protocol, err = compileComponent(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
@@ -232,7 +232,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 	protocolMatchesSpecialScheme := urlPattern.protocol.protocolComponentMatchesSpecialScheme()
 
-	hostnameOptions := options{delimiterCodePoint: '.'}
+	hostnameOptions := options{delimiterCodePoint: '.', rejectRegexp: opt.RejectRegexpGroups}
 	switch {
 	case hostnamePatternIsIPv6Address(*processedInit.Hostname):
 		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
@@ -253,7 +253,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	compileOptions := defaultOptions
 	compileOptions.ignoreCase = opt.IgnoreCase
 
-	pathnameOptions := options{'/', '/', false}
+	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', rejectRegexp: opt.RejectRegexpGroups}
 
 	if protocolMatchesSpecialScheme {
 		pathCompileOptions := pathnameOptions
@@ -441,6 +441,10 @@ func createComponentMatchResult(component component, input string, execResult []
 
 type Options struct {
 	IgnoreCase bool
+
+	// RejectRegexpGroups refuses patterns with regexp groups without compiling
+	// the groups, as RFC 9842 and Service Worker static routing require.
+	RejectRegexpGroups bool
 }
 
 // https://urlpattern.spec.whatwg.org/#dictdef-urlpatterninit

@@ -59,6 +59,9 @@ var (
 
 var errInvalidHostname = errors.New("invalid hostname")
 
+// ErrRegexpGroup reports a regexp group in a pattern created with [Options.RejectRegexpGroups].
+var ErrRegexpGroup = errors.New("regexp groups are not allowed")
+
 // https://urlpattern.spec.whatwg.org/#encoding-callback
 type encodingCallback func(string) (string, error)
 
@@ -72,6 +75,7 @@ func parsePatternString(input string, options options, encodingCallback encoding
 	p := patternParser{
 		encodingCallback:      encodingCallback,
 		segmentWildcardRegexp: generateSegmentWildcardRegexp(options),
+		rejectRegexp:          options.rejectRegexp,
 		tokenList:             tl,
 	}
 
@@ -190,6 +194,7 @@ type patternParser struct {
 	tokenList             []token
 	encodingCallback      encodingCallback
 	segmentWildcardRegexp string
+	rejectRegexp          bool
 	partList              partList
 	seenNames             map[string]struct{}
 	pendingFixedValue     string
@@ -326,6 +331,10 @@ func (p *patternParser) addPart(prefix string, nameToken *token, regexpOrWildcar
 	case fullWildcardRegexpValue:
 		pType = partFullWildcard
 		regexpValue = ""
+	default:
+		if p.rejectRegexp {
+			return ErrRegexpGroup
+		}
 	}
 
 	name := ""
