@@ -14,7 +14,13 @@ import (
 var (
 	ErrNoBaseURL             = errors.New("relative URL and no baseURL provided")
 	ErrUnexpectedEmptyString = errors.New("unexpected empty string")
+	// ErrPatternTooLong reports a pattern longer than [MaxUntrustedLength] refused by [Options.Untrusted].
+	ErrPatternTooLong = errors.New("pattern too long")
 )
+
+// MaxUntrustedLength is the length in bytes of the longest pattern [Options.Untrusted]
+// accepts. It may change in any release.
+const MaxUntrustedLength = 4096
 
 // Init-processing mode per https://urlpattern.spec.whatwg.org/#process-a-urlpatterninit.
 const (
@@ -142,7 +148,11 @@ func (c *component) protocolComponentMatchesSpecialScheme() bool {
 
 // https://urlpattern.spec.whatwg.org/#url-pattern-create
 func New(input string, baseURL string, options *Options) (*URLPattern, error) {
-	init, err := parseConstructorString(input, options != nil && options.RejectRegexpGroups)
+	if options != nil && options.Untrusted && (len(input) > MaxUntrustedLength || len(baseURL) > MaxUntrustedLength) {
+		return nil, ErrPatternTooLong
+	}
+
+	init, err := parseConstructorString(input, options.regexpGroups())
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +172,10 @@ func New(input string, baseURL string, options *Options) (*URLPattern, error) {
 func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	if opt == nil {
 		opt = &Options{}
+	}
+
+	if opt.Untrusted && (init.patternLength() > MaxUntrustedLength || (init.BaseURL != nil && len(*init.BaseURL) > MaxUntrustedLength)) {
+		return nil, ErrPatternTooLong
 	}
 
 	processedInit, err := init.process(initTypePattern, nil, nil, nil, nil, nil, nil, nil, nil)
@@ -211,7 +225,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		}
 	}
 
-	defaultOptions := options{rejectRegexp: opt.RejectRegexpGroups}
+	defaultOptions := options{regexpGroups: opt.regexpGroups()}
 
 	urlPattern := &URLPattern{}
 	urlPattern.protocol, err = compileComponent(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
@@ -232,7 +246,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 	protocolMatchesSpecialScheme := urlPattern.protocol.protocolComponentMatchesSpecialScheme()
 
-	hostnameOptions := options{delimiterCodePoint: '.', rejectRegexp: opt.RejectRegexpGroups}
+	hostnameOptions := options{delimiterCodePoint: '.', regexpGroups: opt.regexpGroups()}
 	switch {
 	case hostnamePatternIsIPv6Address(*processedInit.Hostname):
 		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
@@ -253,7 +267,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	compileOptions := defaultOptions
 	compileOptions.ignoreCase = opt.IgnoreCase
 
-	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', rejectRegexp: opt.RejectRegexpGroups}
+	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', regexpGroups: opt.regexpGroups()}
 
 	if protocolMatchesSpecialScheme {
 		pathCompileOptions := pathnameOptions
@@ -445,6 +459,12 @@ type Options struct {
 	// RejectRegexpGroups refuses patterns with regexp groups without compiling
 	// the groups, as RFC 9842 and Service Worker static routing require.
 	RejectRegexpGroups bool
+
+	// Untrusted refuses patterns and base URLs longer than [MaxUntrustedLength],
+	// and regexp groups whose compiled size or matching time can grow faster than
+	// their length. The safeguards may change in any release, with no backward
+	// compatibility promise. Callers still bound how many patterns they compile.
+	Untrusted bool
 }
 
 // https://urlpattern.spec.whatwg.org/#dictdef-urlpatterninit
@@ -459,6 +479,18 @@ type URLPatternInit struct {
 	Hash     *string
 
 	BaseURL *string
+}
+
+// patternLength sums the lengths of the pattern components of init.
+func (init *URLPatternInit) patternLength() int {
+	var n int
+	for _, c := range [...]*string{init.Protocol, init.Username, init.Password, init.Hostname, init.Port, init.Pathname, init.Search, init.Hash} {
+		if c != nil {
+			n += len(*c)
+		}
+	}
+
+	return n
 }
 
 // https://urlpattern.spec.whatwg.org/#process-a-urlpatterninit
