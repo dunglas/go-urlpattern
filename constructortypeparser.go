@@ -21,7 +21,7 @@ type constructorTypeParser struct {
 	groupDepth                    int
 	hostnameIPv6BracketDepth      int
 	protocolMatchesASpecialScheme bool
-	regexpGroups                  regexpGroupPolicy
+	protocolOptions               options
 	state                         state
 }
 
@@ -53,14 +53,14 @@ func newConstructorTypeParser(input string, tokenList []token) constructorTypePa
 }
 
 // https://urlpattern.spec.whatwg.org/#constructor-string-parsing
-func parseConstructorString(input string, regexpGroups regexpGroupPolicy) (*URLPatternInit, error) {
+func parseConstructorString(input string, protocolOptions options) (*URLPatternInit, error) {
 	tl, err := tokenize(input, tokenizePolicyLenient)
 	if err != nil {
 		return nil, err
 	}
 
 	p := newConstructorTypeParser(input, tl)
-	p.regexpGroups = regexpGroups
+	p.protocolOptions = protocolOptions
 
 	tlLen := len(p.tokenList)
 
@@ -385,7 +385,7 @@ func (p *constructorTypeParser) computeProtocolMatchesSpecialSchemeFlag() error 
 		return nil
 	}
 
-	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, options{regexpGroups: p.regexpGroups})
+	protocolComponent, err := compileComponent(protocol, canonicalizeProtocol, p.protocolOptions)
 	if err != nil {
 		return err
 	}
@@ -482,6 +482,11 @@ func compileComponent(input string, encodencodingCallback encodingCallback, opti
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	// Before any match: the memory it takes also grows with the square of the groups.
+	if options.maxGroups > 0 && regularExpression.NumSubexp() > options.maxGroups {
+		return nil, ErrTooManyGroups
 	}
 
 	patternString, err := partList.generatePatternString(options)

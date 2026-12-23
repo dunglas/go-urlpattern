@@ -16,6 +16,8 @@ var (
 	ErrUnexpectedEmptyString = errors.New("unexpected empty string")
 	// ErrPatternTooLong reports a pattern longer than [MaxUntrustedLength] refused by [Options.Untrusted].
 	ErrPatternTooLong = errors.New("pattern too long")
+	// ErrTooManyGroups reports a pattern component with too many groups refused by [Options.Untrusted].
+	ErrTooManyGroups = errors.New("too many groups")
 )
 
 // MaxUntrustedLength is the length in bytes of the longest pattern [Options.Untrusted]
@@ -152,7 +154,7 @@ func New(input string, baseURL string, options *Options) (*URLPattern, error) {
 		return nil, ErrPatternTooLong
 	}
 
-	init, err := parseConstructorString(input, options.regexpGroups())
+	init, err := parseConstructorString(input, options.componentOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +227,7 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 		}
 	}
 
-	defaultOptions := options{regexpGroups: opt.regexpGroups()}
+	defaultOptions := opt.componentOptions()
 
 	urlPattern := &URLPattern{}
 	urlPattern.protocol, err = compileComponent(*processedInit.Protocol, canonicalizeProtocol, defaultOptions)
@@ -246,7 +248,9 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 
 	protocolMatchesSpecialScheme := urlPattern.protocol.protocolComponentMatchesSpecialScheme()
 
-	hostnameOptions := options{delimiterCodePoint: '.', regexpGroups: opt.regexpGroups()}
+	hostnameOptions := defaultOptions
+	hostnameOptions.delimiterCodePoint = '.'
+
 	switch {
 	case hostnamePatternIsIPv6Address(*processedInit.Hostname):
 		urlPattern.hostname, err = compileComponent(*processedInit.Hostname, canonicalizeIPv6Hostname, hostnameOptions)
@@ -267,7 +271,9 @@ func (init *URLPatternInit) New(opt *Options) (*URLPattern, error) {
 	compileOptions := defaultOptions
 	compileOptions.ignoreCase = opt.IgnoreCase
 
-	pathnameOptions := options{delimiterCodePoint: '/', prefixCodePoint: '/', regexpGroups: opt.regexpGroups()}
+	pathnameOptions := defaultOptions
+	pathnameOptions.delimiterCodePoint = '/'
+	pathnameOptions.prefixCodePoint = '/'
 
 	if protocolMatchesSpecialScheme {
 		pathCompileOptions := pathnameOptions
@@ -461,9 +467,10 @@ type Options struct {
 	RejectRegexpGroups bool
 
 	// Untrusted refuses patterns and base URLs longer than [MaxUntrustedLength],
-	// and regexp groups whose compiled size or matching time can grow faster than
-	// their length. The safeguards may change in any release, with no backward
-	// compatibility promise. Callers still bound how many patterns they compile.
+	// components with too many groups, and regexp groups whose compiled size or
+	// matching time can grow faster than their length. The safeguards may change
+	// in any release, with no backward compatibility promise. Callers still bound
+	// how many patterns they compile.
 	Untrusted bool
 }
 

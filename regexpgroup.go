@@ -13,6 +13,10 @@ var ErrRegexpGroup = errors.New("regexp groups are not allowed")
 // maxRegexpGroupRepeat bounds counted repetitions in restricted regexp groups.
 const maxRegexpGroupRepeat = 16
 
+// maxUntrustedGroups bounds the groups of a component: [URLPattern.Exec] copies
+// every capture for each active state, so its cost is their product.
+const maxUntrustedGroups = 32
+
 type regexpGroupPolicy uint8
 
 const (
@@ -32,6 +36,15 @@ func (o *Options) regexpGroups() regexpGroupPolicy {
 	default:
 		return allowRegexpGroups
 	}
+}
+
+func (o *Options) componentOptions() options {
+	opts := options{regexpGroups: o.regexpGroups()}
+	if o != nil && o.Untrusted {
+		opts.maxGroups = maxUntrustedGroups
+	}
+
+	return opts
 }
 
 func (g regexpGroupPolicy) check(expr string) error {

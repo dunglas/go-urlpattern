@@ -15,7 +15,7 @@ Tested with [web-platform-test](https://web-platform-tests.org) test suite.
 ## Untrusted patterns
 
 Regexp groups such as `:id(\d+)` compile to Go regular expressions whose size and matching time can grow much faster than the pattern itself.
-For patterns from untrusted sources, set `Options.Untrusted`. It refuses patterns or base URLs longer than `MaxUntrustedLength`, and regexp groups whose cost can grow faster than their length:
+For patterns from untrusted sources, set `Options.Untrusted`. It refuses patterns or base URLs longer than `MaxUntrustedLength`, components with more than 32 groups (wildcards included), and regexp groups whose cost can grow faster than their length:
 
 * Unicode classes such as `\p{L}`, which span hundreds of ranges in a few bytes
 * inline flags such as `(?i)`, and anchors

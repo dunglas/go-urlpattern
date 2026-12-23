@@ -7,4 +7,6 @@ type options struct {
 	prefixCodePoint    byte
 	ignoreCase         bool
 	regexpGroups       regexpGroupPolicy
+	// 0 means no limit
+	maxGroups int
 }

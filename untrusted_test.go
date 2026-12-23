@@ -3,7 +3,9 @@ package urlpattern_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -134,6 +136,68 @@ func TestUntrustedRegexpGroupsWPT(t *testing.T) {
 		// Every valid WPT pattern stays within the restricted syntax.
 		if rerr != nil {
 			t.Errorf("%d: refused: %v: %#v", i, rerr, data[i].Pattern)
+		}
+	}
+}
+
+func TestUntrustedGroupCount(t *testing.T) {
+	t.Parallel()
+
+	opts := &urlpattern.Options{Untrusted: true}
+
+	var captures strings.Builder
+	for i := range 32 {
+		fmt.Fprintf(&captures, "(?<g%d>a)", i)
+	}
+
+	for _, p := range []string{
+		"https://example.com/" + strings.Repeat("{*}", 33),
+		"https://example.com/" + strings.Repeat(`(\d)`, 33),
+		"https://example.com/(" + captures.String() + ")",
+		strings.Repeat("{*}", 33) + "://example.com/",
+	} {
+		if _, err := urlpattern.New(p, "", opts); !errors.Is(err, urlpattern.ErrTooManyGroups) {
+			t.Errorf("%.40s: want ErrTooManyGroups, got %v", p, err)
+		}
+
+		if _, err := urlpattern.New(p, "", nil); err != nil {
+			t.Errorf("%.40s: trusted patterns have no limit: %v", p, err)
+		}
+	}
+
+	both := &urlpattern.Options{RejectRegexpGroups: true, Untrusted: true}
+	if _, err := urlpattern.New("https://example.com/"+strings.Repeat("{*}", 33), "", both); !errors.Is(err, urlpattern.ErrTooManyGroups) {
+		t.Errorf("both options: want ErrTooManyGroups, got %v", err)
+	}
+
+	if _, err := urlpattern.New("https://example.com/"+strings.Repeat("{*}", 32), "", opts); err != nil {
+		t.Errorf("maximum number of groups: %v", err)
+	}
+}
+
+func TestUntrustedGroupCountMemory(t *testing.T) {
+	// Not parallel: it reads the global allocation counters.
+	proto := strings.Repeat("{*}", 1300)
+
+	for _, opts := range []*urlpattern.Options{{Untrusted: true}, {Untrusted: true, RejectRegexpGroups: true}} {
+		for name, create := range map[string]func() error{
+			"New":  func() error { _, err := urlpattern.New(proto+":", "", opts); return err },
+			"Init": func() error { _, err := (&urlpattern.URLPatternInit{Protocol: &proto}).New(opts); return err },
+		} {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+
+			err := create()
+
+			runtime.ReadMemStats(&after)
+
+			if !errors.Is(err, urlpattern.ErrTooManyGroups) {
+				t.Errorf("%s: want ErrTooManyGroups, got %v", name, err)
+			}
+
+			if n := after.TotalAlloc - before.TotalAlloc; n > 16<<20 {
+				t.Errorf("%s: %d MB allocated to refuse a pattern", name, n>>20)
+			}
 		}
 	}
 }
