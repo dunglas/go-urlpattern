@@ -39,6 +39,11 @@ func (g regexpGroupPolicy) check(expr string) error {
 	case rejectRegexpGroups:
 		return ErrRegexpGroup
 	case restrictRegexpGroups:
+		// An unclosed \Q would quote the text that follows the group once joined.
+		if hasQuote(expr) {
+			return fmt.Errorf("%w: a \\Q quote", ErrRegexpGroup)
+		}
+
 		// Unicode classes such as \pL span hundreds of ranges in a few bytes.
 		re, err := syntax.Parse(expr, syntax.Perl&^syntax.UnicodeGroups)
 		if err != nil {
@@ -56,6 +61,21 @@ func (g regexpGroupPolicy) check(expr string) error {
 	}
 
 	return nil
+}
+
+func hasQuote(expr string) bool {
+	for i := 0; i+1 < len(expr); i++ {
+		if expr[i] != '\\' {
+			continue
+		}
+
+		i++
+		if expr[i] == 'Q' {
+			return true
+		}
+	}
+
+	return false
 }
 
 // restrictedRegexpViolation keeps compiled size and matching time linear in the

@@ -18,6 +18,7 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 	for _, g := range []string{
 		`\d+`, `news|alerts`, `[0-9a-f]{8}`, `\d{4}`, `.{16,}`, `[^/]+`, `(?:a|b)+`, `(?:a|b){8}`, `[a-z0-9-]+`, `\w*?`, `[^\x00-\x7f]`, `(?<x>a)`,
 		`\x{e9}`, `[\x{e9}]`, `[a-\x{e9}]`, `[\x{80}-\x{81}]`, `[[:alpha:]]+`, `[!#%'+\-/13579;=?ACEGIKMOQSUWY_acegikmoqsuwy}]{16}`,
+		`\\Q`, `[\\Q]`,
 	} {
 		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); err != nil {
 			t.Errorf("(%s): %v", g, err)
@@ -26,6 +27,7 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 
 	for _, g := range []string{
 		`\d{17}`, `\d{2,4}`, `\pL+`, `[^\PL]`, `\p{Greek}`, `(?i)a`, `(?:a{2}){2}`, `(?:a+){2}`, `(?:a|){16}`, `(?:.|){16}`, `(?:a|b|){2}`, `(?:foo|bar){2}`, `^a`, `\ba`,
+		`\Q`, `a\Q`, `\Qa\E`, `\\\Q`,
 	} {
 		if _, err := urlpattern.New("https://example.com/items/("+g+")", "", opts); !errors.Is(err, urlpattern.ErrRegexpGroup) {
 			t.Errorf("(%s): want ErrRegexpGroup, got %v", g, err)
@@ -49,6 +51,19 @@ func TestUntrustedRegexpGroups(t *testing.T) {
 
 	if !u.Test("https://example.com/items/2026", "") || u.Test("https://example.com/items/26", "") {
 		t.Error("restricted groups still constrain matches")
+	}
+}
+
+func TestUntrustedRegexpGroupsJoined(t *testing.T) {
+	t.Parallel()
+
+	opts := &urlpattern.Options{Untrusted: true}
+
+	for _, x := range []string{`(?i)a`, `\w{1000}`, strings.Repeat(`(?:.?){1000}`, 336)} {
+		// Each group is harmless alone, but the quote opened by the first ends in the second.
+		if _, err := urlpattern.New(`https://example.com/{}(\Q)([\\E|(?:`+x+`)])`, "", opts); !errors.Is(err, urlpattern.ErrRegexpGroup) {
+			t.Errorf("%.20s: want ErrRegexpGroup, got %v", x, err)
+		}
 	}
 }
 

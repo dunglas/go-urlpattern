@@ -19,6 +19,7 @@ For patterns from untrusted sources, set `Options.Untrusted`. It refuses pattern
 
 * Unicode classes such as `\p{L}`, which span hundreds of ranges in a few bytes
 * inline flags such as `(?i)`, and anchors
+* `\Q…\E` quotes
 * counted repetitions above 16, or with a maximum such as `{2,4}` (write `\d\d\d?\d?`)
 * repetitions, alternations or empty matches inside a counted repetition
 
