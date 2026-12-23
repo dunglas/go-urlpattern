@@ -20,6 +20,7 @@ func FuzzNew(f *testing.F) {
 		"*{}**?", "*\\:1]", "*/{*}", "*\\/*", "/foo\\", "/foo(", "/foo!",
 		"{", "}", "[", "]", "\\", "%", "://", "http://example.com/:id",
 		"/foo?bar#baz", "../foo", "./foo/bar", "/caf%C3%A9",
+		"https://example.com/*a/..", "https://example.com/{a/..}?",
 	}
 	baseURLs := []string{"", "https://example.com/", "https://example.com/foo/bar", "not-a-url"}
 
@@ -54,7 +55,7 @@ func FuzzNew(f *testing.F) {
 func FuzzURLPatternInit(f *testing.F) {
 	strs := []string{
 		"", "*", "/foo", "/foo/*", "/foo/:bar", "/foo/:bar?", "/foo/(.*)",
-		"café", "℘", "㐀", "[::1]", "example.com", "8080", "?q=1", "#frag",
+		"café", "℘", "㐀", "[::1]", "example.com", "8080", "?q=1", "#frag", "a/..",
 	}
 
 	for _, s := range strs {

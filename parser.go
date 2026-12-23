@@ -246,6 +246,11 @@ func (p *patternParser) maybeAddPartFromPendingFixedValue() error {
 
 	p.pendingFixedValue = ""
 
+	// An empty part would hide that the groups around it are adjacent.
+	if encodedValue == "" {
+		return nil
+	}
+
 	part := part{pType: partFixedText, value: encodedValue, modifier: partModifierNone}
 	p.partList = append(p.partList, part)
 
@@ -302,6 +307,10 @@ func (p *patternParser) addPart(prefix string, nameToken *token, regexpOrWildcar
 		encodedValue, err := p.encodingCallback(prefix)
 		if err != nil {
 			return err
+		}
+
+		if encodedValue == "" {
+			return nil
 		}
 
 		part := part{pType: partFixedText, value: encodedValue, modifier: modifier}
@@ -564,7 +573,8 @@ func canonicalizePathname(value string) (string, error) {
 	result := u.Pathname()
 
 	if !leadingSlash {
-		result = result[2:]
+		// Dot segments can remove the "-", leaving only "/".
+		result = result[min(2, len(result)):]
 	}
 
 	return result, nil
