@@ -241,7 +241,7 @@ func (t *tokenizer) addTokenWithDefaultPositionAndLength(tType tokenType) {
 
 func (t *tokenizer) processTokenizingError(nextPosition, valuePosition int) error {
 	if t.policy == tokenizePolicyStrict {
-		return fmt.Errorf("%w: %#v", ErrType, t)
+		return fmt.Errorf("%w: invalid pattern syntax at position %d", ErrType, valuePosition)
 	}
 
 	t.addTokenWithDefaultLength(tokenInvalidChar, nextPosition, valuePosition)

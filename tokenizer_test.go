@@ -1,6 +1,8 @@
 package urlpattern_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,5 +32,18 @@ func TestTrailingBackslashDoesNotHang(t *testing.T) {
 
 	if newErr == nil {
 		t.Fatal("expected an error for a pathname ending with a lone backslash, got nil")
+	}
+}
+
+func TestTokenizerErrorSize(t *testing.T) {
+	t.Parallel()
+
+	_, err := urlpattern.New("https://example.com/"+strings.Repeat("a", 4000)+"(", "", nil)
+	if !errors.Is(err, urlpattern.ErrType) {
+		t.Fatalf("want ErrType, got %v", err)
+	}
+
+	if n := len(err.Error()); n > 100 {
+		t.Errorf("error of %d bytes", n)
 	}
 }
